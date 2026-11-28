@@ -1,0 +1,9 @@
+chromadb==1.5.9
+docling==2.154.0
+sentence-transformers==6.3.0
+transformers==5.9.0
+pymupdf==2.2
+pymupdf4llm==2.2
+pymupdf_layout==2.2
+sqlite-vec==0.1.9
+docling-core==2.108.0

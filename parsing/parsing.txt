@@ -1,6 +1,10 @@
 1. Parse structure (ML layout/OCR) → extract clean blocks + headings + page numbers.
 
 2. Embed + index → store chunk text, embeddings, and structural metadata in your database.
+    
+    - Chunk from DoclingDocument (not raw Markdown) when possible: HybridChunker respects document structure and exposes chunk.meta.headings, page numbers (prov.page_no), and chunker.contextualize(chunk) (which prepends the heading path to the text you embed). (If you only saved .md earlier, you can reload Markdown into Docling or split on headings as a fallback.)   
+    - Pick a multilingual embedding model: For a multilingual medical RAG setup, use a multilingual embedding model via sentence-transformers (such as BAAI/bge-m3 or intfloat/multilingual-e5-large), and pass its tokenizer to HybridChunker so chunk token counts stay within the model's context limit.
+    - Store both structured metadata and vectors in SQLite (sqlite-vec): Keep a standard chunks table for text, headings JSON, page numbers, and source file metadata, paired with a vec0 virtual table from sqlite-vec for cosine/L2 vector search. (If sqlite-vec isn't available in a given environment, a fallback is storing normalized float32 NumPy arrays as SQLite BLOBs and computing cosine similarity in NumPy for small-to-medium local corpora.)   
 
 3. Add structural links → connect adjacent chunks, parent sections, and explicit cross-references.
 
