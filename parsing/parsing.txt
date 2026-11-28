@@ -1,0 +1,7 @@
+1. Parse structure (ML layout/OCR) → extract clean blocks + headings + page numbers.
+
+2. Embed + index → store chunk text, embeddings, and structural metadata in your database.
+
+3. Add structural links → connect adjacent chunks, parent sections, and explicit cross-references.
+
+4. Add concept graph later → only if testing shows multi-hop questions are still missing linked definitions.

@@ -1,0 +1,10 @@
+Count keywords and make knowledge graphs based on how much a word appears 
+
+Store titles like specific keyword's that would appear as questions
+
+Use machine learning to parse the pdf's
+
+
+Store the structured data into files like per heading.
+
+HOW TO INCORPORATE GRAPHS
