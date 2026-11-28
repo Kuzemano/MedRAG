@@ -7,3 +7,7 @@ pymupdf4llm==2.2
 pymupdf_layout==2.2
 sqlite-vec==0.1.9
 docling-core==2.108.0
+pgvector==0.5.1
+psycopg==3.3.9 
+psycopg-binary==3.3.9
+python-dotenv==1.2.4
