@@ -9,3 +9,6 @@
 3. Add structural links → connect adjacent chunks, parent sections, and explicit cross-references.
 
 4. Add concept graph later → only if testing shows multi-hop questions are still missing linked definitions.
+
+
+Use docling-serve on home computer to parse the pdf'sls
