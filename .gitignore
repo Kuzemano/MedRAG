@@ -1,2 +1,8 @@
-example_pdfs/*
-database/*
+# local data: textbooks, parsed output, the SQLite database (copyrighted / large)
+data/
+eval/results/
+
+# secrets
+.env
+
+__pycache__/

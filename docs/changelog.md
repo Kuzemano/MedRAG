@@ -18,6 +18,13 @@
     * Added `database/init/01_schema.sql` (tables, indexes, neighbour-expansion function)
     * Result on `full.pdf` (205 pages): 697 chunks, median 384 tokens, max 534, ~45s
 
+* Commit ---> (Claude) Postgres -> SQLite
+
+    * Replaced Postgres + pgvector (Docker) with one SQLite file: `database/medrag.db`
+    * Added `database/schema.sql` and `database/db.py` (connect, transaction, vector_search, expand_hits)
+    * `embedding/embed.py` now uses SQLite; removed `psycopg`, `pgvector`, `python-dotenv` from `requerments.txt`
+    * Both books embedded: 1035 chunks, ~20s on GPU, 17 MB database
+
 ## Workflow
 
 Only `pdf_parser.py` is run. `cleaning.py` is a module that `pdf_parser.py` imports and calls.
@@ -126,37 +133,54 @@ book, run it and check the headings in `<name>.md`.
   | chunks that are only a lead-in     | 15           | 3     |
   | leftover junk lines                | -            | 16 of 2368 |
 
-## Database (database/init/01_schema.sql)
+## Database (database/schema.sql, database/db.py)
 
-Runs automatically only when the `rag_postgres_data` volume is created for the first time. For an
-existing volume, run it by hand with `psql -f`, or `docker compose down -v` (**deletes all data**).
-Note: `.gitignore` has `database/*`, so this file is not committed unless that is changed.
+One SQLite file, `database/medrag.db` (set `MEDRAG_DB` to use another path). No server, no Docker.
+`db.connect()` loads `sqlite-vec`, turns on foreign keys + WAL and applies `schema.sql` every time
+(all statements are `IF NOT EXISTS`). To start over, delete `medrag.db` and re-run `embed.py`.
+`.gitignore` has `database/*` with exceptions for `schema.sql` and `db.py`, so the `.db` file is not committed.
 
-* extensions: `vector` (pgvector), `pg_trgm`
 * `documents` (id, source, title)
-* `chunks` -- same fields as the jsonl, plus:
-  * `embedding vector(1024)` -- bge-m3 size; change if the model changes
-  * `model` -- which model made the embedding
-  * `tsv` -- generated full-text column, `simple` config (Postgres has no Macedonian stemmer)
-  * unique `(document_id, chunk_index)`
-* indexes: HNSW (cosine) on `embedding`, GIN on `tsv`, GIN trigram on `text` (helps with OCR-damaged words)
-* `expand_hits(hit_ids bigint[], win int = 1)` -- give it the retrieved chunk ids (best first), it returns
-  each hit joined with its neighbours (`chunk_index ± win`) as one passage, with page range and headings.
-  Overlapping / adjacent windows are merged so no text is repeated. Ordered by best hit. Neighbours can
-  cross into the next section. Tested in a throwaway pgvector container.
+* `chunks` -- same fields as the jsonl (`headings` stored as a JSON array), plus `model`;
+  unique `(document_id, chunk_index)`
+* `vec_chunks` -- sqlite-vec `vec0` table, `rowid` = `chunks.id`, `embedding float[1024]` (bge-m3, change
+  if the model changes), cosine distance, `document_id` metadata column for per-book filtering.
+  Exact (brute-force) search -- a few ms for thousands of chunks, no HNSW index needed at this size.
+* `chunks_fts` -- FTS5 over `text`, `unicode61` tokenizer (no stemming), ranked with `bm25()`
+* `chunks_trgm` -- FTS5 `trigram` tokenizer, substring matches for OCR-damaged words (replaces pg_trgm)
+* triggers keep `vec_chunks`, `chunks_fts`, `chunks_trgm` in sync on insert/update/delete, including
+  `ON DELETE CASCADE` from `documents`
+* `db.vector_search(conn, query_vector, k=5, document_id=None)` -> `[(chunk_id, distance), ...]`
+* `db.keyword_search(conn, question, k=30, document_id=None)` -> `[(chunk_id, bm25), ...]` (lower = better).
+  `fts_query()` turns the question into a safe FTS5 query: drops Macedonian stopwords, quotes every word
+  (so `OR`/`NOT`/`*` typed by a user can't break the query) and ORs them. Default: **whole words**
+  (`анемија` does not match `анемии`). `prefix=True` / `--prefix`: words of 6+ letters lose their last
+  3 letters and match as a prefix (`"анем"*`), a crude stand-in for a Macedonian stemmer.
+* `db.hybrid_search(conn, question, query_vector, k=5, candidates=30, document_id=None)` -- vector top 30
+  + BM25 top 30, fused with Reciprocal Rank Fusion (`rrf()`, k=60, uses ranks only) -> `[(chunk_id, rrf_score), ...]`
+* `db.expand_hits(conn, hit_ids, win=1)` -- give it the retrieved chunk ids (best first), it returns
+  each hit joined with its neighbours (`chunk_index ± win`) as one passage (dict with rank, page range,
+  headings, text). Overlapping / adjacent windows are merged so no text is repeated. Ordered by best hit.
+  Neighbours can cross into the next section.
 
-  ```sql
-  SELECT * FROM expand_hits(ARRAY[412, 87, 413]);     -- ±1 neighbour
-  SELECT * FROM expand_hits(ARRAY[412, 87, 413], 2);  -- ±2
+  ```python
+  from database.db import connect, expand_hits
+  conn = connect()
+  expand_hits(conn, [412, 87, 413])      # ±1 neighbour
+  expand_hits(conn, [412, 87, 413], 2)   # ±2
+  conn.execute("SELECT rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ? "
+               "ORDER BY bm25(chunks_fts) LIMIT 30", ("анемија",))   # keyword search
   ```
 
 ## Planned retrieval (not built yet)
 
 * embedding model: start with `BAAI/bge-m3` (multilingual, 1024 dims). Compare against
   Qwen3-Embedding-4B/8B on 30-50 real Macedonian questions before switching. Qwen3-8B outputs 4096
-  dims -- pgvector HNSW allows max 2000 (`vector`) / 4000 (`halfvec`), so truncate it to 1024 or 2048.
-* hybrid search: vector top-k + keyword / trigram search, combined with Reciprocal Rank Fusion
+  dims -- change `float[1024]` in `vec_chunks` (and re-embed), or truncate it to 1024.
+* hybrid search: **done** (vector + BM25 + RRF, `embed.py --query ... --mode hybrid|vector|keyword`).
+  `--query` searches only `full.pdf` by default (`DEFAULT_BOOK` in `embed.py`; `--book all` for every book).
+  Could add `chunks_trgm` as a third ranking for OCR-damaged words.
 * rerank top ~30 with `bge-reranker-v2-m3`, give the top 5-8 (expanded with `expand_hits`) to the LLM
-* `requerments.txt` still has `chromadb` and `sqlite-vec` -- can be removed, add `psycopg` and `pgvector`
+* `requerments.txt` still has `chromadb` -- unused, can be removed
 
 

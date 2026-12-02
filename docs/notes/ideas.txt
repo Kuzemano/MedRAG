@@ -1,0 +1,110 @@
+Count keywords and make knowledge graphs based on how much a word appears 
+
+Store titles like specific keyword's that would appear as questions
+
+Use machine learning to parse the pdf's
+
+
+Store the structured data into files like per heading.
+
+HOW TO INCORPORATE GRAPHS
+
+document_id da pocnuva so spesificni 4-5 dolgi char sekvenci t.e. id's na soodvetnata kniga, potoa si se dogenerira celiot id 
+document_id =[[book_id] + [chunk_id]]
+
+My final verdict: Build a hierarchical, structure-aware, hybrid RAG with parent-child retrieval and cross-encoder reranking. That combination addresses the actual difficulties of medical textbooks: long documents, complex terminology, context-dependent explanations, precise factual retrieval, and the need for trustworthy citations.
+
+You can add GraphRAG and multimodal retrieval later without having to redesign the fundamental ingestion and storage architecture.
+
+
+Chunk structure: 
+{
+    "document_id": document_id,
+    "chunk_type": "paragraph",
+    "language": "mk",
+    "section_path": [
+        "Поглавје 1",
+        "Патофизиологија",
+        "Анемии"
+    ],
+    "parent_id": None,
+    "pdf_page_start": 42,
+    "pdf_page_end": 43,
+    "printed_page_start": None,
+    "printed_page_end": None,
+    "embedding_model": "BAAI/bge-m3",
+    "parser_version": "1.0"
+}
+
+
+C. Add validation to your chunking
+Your attach_lead_ins() is a nice idea. You're solving a real problem: a chunk containing a sentence ending in a colon can become separated from the list that answers it.
+
+However, there are two edge cases I'd fix.
+
+First: empty headings.
+
+This condition:
+if following["headings"][:depth] != current["headings"]:
+    continue
+
+
+
+
+
+Recommended retrieval pipeline
+User question
+Book ID + query + conversation context
+
+Query processing
+Normalize terminology · identify question type · optionally decompose complex questions
+
+Dense retrieval
+
+BGE-M3 + pgvector
+Top 30
+
+
+Lexical retrieval
+
+PostgreSQL full-text search / BM25
+Top 30
+
+
+
+Reciprocal Rank Fusion
+
+Candidate merging and deduplication
+Combine ranked results; preserve document and page metadata
+
+Cross-encoder reranking
+
+BGE Reranker v2 M3
+Top 5–8
+
+
+Context expansion
+Fetch parent section, adjacent chunks, and relevant tables when needed
+
+Grounded LLM generation
+Answer from retrieved textbook evidence, with page citations and an insufficient-evidence response
+
+
+
+
+3. What I would change first
+Priority	Improvement	Reason
+1	Improve OCR and validate extracted text	Medical terminology must be reliable
+2	Preserve raw extraction alongside cleaned text	Prevent irreversible information loss
+3	Validate headings before adding them to embeddings	Avoid propagating OCR errors
+4	Improve list and paragraph boundary detection	Avoid isolated introductory chunks
+5	Add parent-child relationships	Retrieve focused passages with broader context
+
+
+
+
+Evaluation
+- RAGAS
+- RAGChecker
+- Custom medical textbook QA dataset
+- Citation verification
