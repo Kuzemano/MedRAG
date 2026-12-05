@@ -1,0 +1,58 @@
+Evaluate in two layers. First check whether the search finds the right pages, which needs no LLM and can start now. Then check the written answers, once short-form answers exist. A small set of questions with known answers drives both.
+
+1. The test set (most important, and you have to write it yourselves)
+
+Aim for 100–200 questions from your real textbooks, saved as eval/datasets/qa_v1.jsonl:
+{"id": "q001", "question": "Кои се причините за анемија?", "book": "full.pdf",
+ "gold_pages": [42, 43], "gold_quote": "Главни причини за ... се:",
+{"id": "q001", "question": "Кои се причините за анемија?", "book": "full.pdf",
+ "gold_pages": [42, 43], "gold_quote": "Главни причини за ... се:", "answer": "…",
+ "type": "list", "answerable": true}
+- Label the correct answer by page plus a short quote, not by chunk ID. Chunk IDs change every time you re-parse or re-chunk; pages and quotes don't, so the test set keeps working as the parser improves.
+- Mix question types: facts, definitions, lists ("which are the causes..."), comparisons, questions whose answer is spread across chapters, Latin and abbreviated terms, sloppy or typo-filled wording, and 10–15% that the book can't answer (to test "insufficient evidence").
+- Sources:
+  - write them yourselves from the book,
+  - use past exam questions,
+  - let an LLM draft questions from passages; RAGAS has a test-set generator for this. Then have a person check every one before keeping it.
+
+2. Retrieval: start now
+
+Write a short script, eval/run_eval.py; the ranx library can compute the scores if you don't want to. It needs no LLM, so it's cheap and fast.
+- Hit@5: whether a correct page appears in the top 5 results.
+- Recall@10: how many of the correct pages appear in the top 10.
+- MRR: how high the first correct result ranks.
+
+Use it to compare setups on the same questions:
+- vector vs keyword vs hybrid search,
+- with and without the reranker,
+- with and without query rewriting,
+- chunk size, and BGE-M3 vs another embedding model.
+
+This is how you decide what to keep, instead of guessing.
+
+3. Written answers: once short form exists
+
+- RAGAS:
+  - faithfulness: is every claim backed by the retrieved text?
+  - answer relevancy: does it answer the question?
+  - context precision and recall: did the right passages reach the LLM?
+- RAGChecker: breaks answers into individual claims and checks each one, which suits claim-level citations. It overlaps with RAGAS, so pick one to start with; I'd pick RAGAS because it's the easier of the two.
+- Your own checks:
+  - Citation accuracy: does each cited passage actually support the sentence that cites it?
+  - Refusal accuracy: on the unanswerable questions, does it say "insufficient evidence"? And how often does it wrongly refuse questions it could have answered?
+
+A caution about automatic scoring: RAGAS and RAGChecker use an LLM as the judge, and on Macedonian medical text it can be wrong. Use a strong judge model, preferably not the one that writes the answers. Before trusting the scores, check about 30 of its verdicts by hand.
+
+4. Human review: the real test for medical content
+
+At each milestone, have medical students rate about 30 answers on a simple 1–3 scale for correct, complete, citations right, and harmful or misleading. Automatic metrics will miss a subtly wrong dosage; a student who studies the subject won't.
+
+5. Keeping track
+
+- Save each run's results as a summary table (setup, Hit@5, MRR, faithfulness, ...) so you can see changes over time.
+- Run the retrieval evaluation before merging any pull request that touches chunking, embedding or retrieval.
+- Later, once the API is live, add a tool that logs each real query (what was searched, retrieved and answered) for debugging. Langfuse or Arize Phoenix both work.
+
+Order to do it in: write the first 50 questions now (it's already a Ready card) → retrieval script → compare the reranker and query rewriting → add RAGAS and the citation check in M2/M3 → student review at each milestone.
+
+If you'd like, I can write eval/run_eval.py for the retrieval part, using your existing hybrid_search, plus a few example questions to show the format.
