@@ -24,3 +24,24 @@
 | `config.py` | Typed application settings and defaults | Database implementation |
 | `encoder.py` | Embedding implementation | Hardcoded environment-specific settings |
 | `sqlite.py` | Database operations | Embedding model configuration |
+
+
+
+## From pull to run
+### 1. Clone the repository
+git clone <YOUR_REPOSITORY_URL>
+
+### 2. Enter the project directory
+cd <YOUR_PROJECT_DIRECTORY>
+
+### 3. Check that uv is installed
+uv --version
+
+### 4. Install the required Python version if necessary
+uv python install
+
+### 5. Create the virtual environment and install dependencies
+uv sync --locked
+
+### 6. Run the project
+uv run python main.py

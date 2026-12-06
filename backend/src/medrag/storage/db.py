@@ -1,27 +1,26 @@
 """SQLite access for MedRAG: connection, transactions, vector / keyword / hybrid search, context expansion.
 
-The database is one file, data/medrag.db by default (override with the MEDRAG_DB env var).
+The database is one file, <data dir>/medrag.db by default (override with MEDRAG_DB; see medrag.config).
 """
 
 import json
-import os
 import re
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 import numpy as np
 import sqlite_vec
 
-DATABASE_DIR = Path(__file__).resolve().parent
-SCHEMA = DATABASE_DIR / "schema.sql"
-DEFAULT_DB = DATABASE_DIR.parents[3] / "data" / "medrag.db"  # <repo>/data/medrag.db
+from medrag.config import load_settings
+
+SCHEMA = Path(__file__).resolve().parent / "schema.sql"
 
 
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
     """Open the database, load sqlite-vec and apply the (idempotent) schema."""
-    path = Path(path or os.getenv("MEDRAG_DB") or DEFAULT_DB)
+    path = Path(path or load_settings().database_path)
     # autocommit: transactions only where `with transaction(conn)` says so
     conn = sqlite3.connect(path, isolation_level=None)
     conn.enable_load_extension(True)
@@ -186,7 +185,7 @@ def expand_hits(conn: sqlite3.Connection, hit_ids: list[int], win: int = 1) -> l
     """
     cur = conn.execute(_EXPAND_SQL, {"hit_ids": json.dumps(list(hit_ids)), "win": win})
     columns = [d[0] for d in cur.description]
-    passages = [dict(zip(columns, row)) for row in cur]
+    passages = [dict(zip(columns, row, strict=True)) for row in cur]
     for p in passages:
         p["headings"] = json.loads(p["headings"])
     return passages

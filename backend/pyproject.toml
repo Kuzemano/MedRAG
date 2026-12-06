@@ -1,0 +1,58 @@
+[project]
+name = "medrag"
+version = "0.1.0"
+description = "Experiment-driven RAG over Macedonian medical textbooks"
+requires-python = ">=3.12,<3.14"
+# Pinned exactly (==): libraries whose version changes the parsed text, chunk boundaries, token counts or
+# vectors. Upgrading one is a deliberate change: artifacts built with different versions are not comparable.
+# Lower bounds (>=): libraries that don't affect results. uv.lock pins everything for reproducible installs.
+dependencies = [
+    "docling==2.154.0",
+    "docling-core[chunking]==2.108.0",  # HybridChunker + HuggingFace tokenizer
+    "numpy>=2.3",
+    "pypdfium2==5.15.2",  # page counts of imported PDFs; already installed as a docling dependency
+    "rich>=14.1",
+    "sentence-transformers==6.3.0",
+    "sqlite-vec==0.1.9",
+    "torch==2.14.1",
+    "torchvision==0.29.1",  # needed by docling's layout models; listed so it comes from the same CUDA index as torch
+    "transformers==5.9.0",
+]
+
+[project.scripts]
+medrag = "medrag.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/medrag"]
+
+# CUDA builds of torch/torchvision on Windows and Linux (PyPI only ships CPU wheels for Windows).
+# They also run on machines without an NVIDIA GPU. macOS uses the regular PyPI wheels.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

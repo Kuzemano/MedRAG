@@ -1,4 +1,4 @@
--- SQLite schema for MedRAG. Applied by database/db.py on every connect; every statement is idempotent.
+-- SQLite schema for MedRAG. Applied by storage/db.py on every connect; every statement is idempotent.
 -- Needs the sqlite-vec extension loaded (vec0 table) and FTS5 (built into Python's sqlite3).
 
 CREATE TABLE IF NOT EXISTS documents (

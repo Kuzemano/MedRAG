@@ -1,16 +1,17 @@
-"""Embed <name>.chunks.jsonl files with bge-m3 and load them into SQLite (data/medrag.db).
+"""Embed <name>.chunks.jsonl files with bge-m3 and load them into SQLite (<data dir>/medrag.db).
 
 usage:
-    python backend/src/medrag/embedding/embed.py                                   # every data/parsed/*.chunks.jsonl
-    python backend/src/medrag/embedding/embed.py data/parsed/full.chunks.jsonl
-    python backend/src/medrag/embedding/embed.py --query "Кои се причините за анемија?"   # test search, embeds nothing
-    python backend/src/medrag/embedding/embed.py --query "..." --mode vector              # or keyword; default hybrid
-    python backend/src/medrag/embedding/embed.py --query "..." --k 8                      # number of hits
-    python backend/src/medrag/embedding/embed.py --query "..." --book all                 # default: only full.pdf
-    python backend/src/medrag/embedding/embed.py --query "..." --prefix                   # keyword: stems, not whole words
+    python -m medrag.embedding.encoder                                   # every <data dir>/parsed/*.chunks.jsonl
+    python -m medrag.embedding.encoder ../data/parsed/full.chunks.jsonl
+    python -m medrag.embedding.encoder --query "Кои се причините за анемија?"   # test search, embeds nothing
+    python -m medrag.embedding.encoder --query "..." --mode vector              # or keyword; default hybrid
+    python -m medrag.embedding.encoder --query "..." --k 8                      # number of hits
+    python -m medrag.embedding.encoder --query "..." --book all                 # default: only full.pdf
+    python -m medrag.embedding.encoder --query "..." --prefix                   # keyword: stems, not whole words
 
 Re-running is safe: each document's old chunks are replaced in one transaction.
 The same model must be used for the chunks and for the questions (see `search`).
+Paths and device come from medrag.config (MEDRAG_DATA_DIR, MEDRAG_DB, MEDRAG_DEVICE).
 """
 
 import argparse
@@ -21,12 +22,10 @@ import time
 from pathlib import Path
 
 import numpy as np
-import torch
 from sentence_transformers import SentenceTransformer
 
-ROOT = Path(__file__).resolve().parents[4]  # repo root
-sys.path.insert(0, str(ROOT / "backend" / "src"))
-from medrag.storage.db import (  # noqa: E402
+from medrag.config import load_settings, resolve_device
+from medrag.storage.db import (
     connect,
     expand_hits,
     hybrid_search,
@@ -36,8 +35,6 @@ from medrag.storage.db import (  # noqa: E402
     vector_search,
 )
 
-DEFAULT_INPUT = ROOT / "data" / "parsed"
-
 DEFAULT_BOOK = "full.pdf"  # --query searches only this book unless --book says otherwise
 
 MODEL_NAME = "BAAI/bge-m3"
@@ -45,8 +42,9 @@ EMBED_DIM = 1024  # must match `embedding float[1024]` in storage/schema.sql
 MAX_SEQ_LENGTH = 1024  # chunks are <= ~550 tokens; anything longer would be truncated
 
 
-def load_model() -> SentenceTransformer:
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+def load_model(device: str | None = None) -> SentenceTransformer:
+    """device: auto | cpu | cuda | mps; None = MEDRAG_DEVICE from the environment (default auto)."""
+    device = resolve_device(device or load_settings().device)
     model = SentenceTransformer(MODEL_NAME, device=device)
     if device == "cuda":
         model.half()  # fp16: half the memory, faster, same retrieval quality
@@ -88,7 +86,7 @@ def store(conn: sqlite3.Connection, source: str, chunks: list[dict], vectors: np
         ).fetchone()[0]
         # triggers also remove the old rows from vec_chunks / chunks_fts / chunks_trgm
         conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
-        for c, vector in zip(chunks, vectors):
+        for c, vector in zip(chunks, vectors, strict=True):  # a count mismatch is an error, never a silent drop
             chunk_id = conn.execute(
                 """
                 INSERT INTO chunks (document_id, chunk_index, headings, page_start, page_end,
@@ -150,6 +148,8 @@ def search(
 
 
 def main() -> None:
+    # Windows encodes redirected output as cp1252, which cannot print Cyrillic (help text, search results).
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*", type=Path, help="chunks.jsonl files (default: all in data/parsed)")
     parser.add_argument("--batch-size", type=int, default=16)
@@ -174,9 +174,10 @@ def main() -> None:
                 print(p["text"][:500] + ("..." if len(p["text"]) > 500 else ""))
             return
 
-        files = args.files or sorted(DEFAULT_INPUT.glob("*.chunks.jsonl"))
+        parsed_dir = load_settings().parsed_dir
+        files = args.files or sorted(parsed_dir.glob("*.chunks.jsonl"))
         if not files:
-            raise SystemExit(f"No *.chunks.jsonl files in {DEFAULT_INPUT}. Run parsing/pdf_parser.py first.")
+            raise SystemExit(f"No *.chunks.jsonl files in {parsed_dir}. Run `python -m medrag.ingestion.parser` first.")
 
         model = load_model()
         for path in files:

@@ -1,3 +1,12 @@
+"""PDF -> cleaned DoclingDocument -> heading-aware chunks (<stem>.chunks.jsonl), ready for embedding.
+
+usage:
+    python -m medrag.ingestion.parser                          # data/pdfs/pato-1.pdf
+    python -m medrag.ingestion.parser data/pdfs/full.pdf [more.pdf ...]
+
+Writes to <data dir>/parsed (see medrag.config). The device comes from MEDRAG_DEVICE (default: auto).
+"""
+
 import json
 import re
 import sys
@@ -22,11 +31,14 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from cleaning import clean_document
+from medrag.config import load_settings, resolve_device
+from medrag.ingestion.cleaning import clean_document
 
 # Must be the tokenizer of the embedding model, so chunk sizes are measured in its tokens.
 EMBED_MODEL = "BAAI/bge-m3"
 MAX_TOKENS = 512
+
+DOCLING_DEVICES = {"cpu": AcceleratorDevice.CPU, "cuda": AcceleratorDevice.CUDA, "mps": AcceleratorDevice.MPS}
 
 
 # Final sentence of a chunk that introduces what follows: "Главни причини за ... се:".
@@ -44,7 +56,7 @@ def attach_lead_ins(records: list[dict]) -> list[dict]:
     is copied to the start of it. If the lead-in is the whole chunk, it is moved instead, and the
     then-empty chunk is dropped.
     """
-    for current, following in zip(records, records[1:]):
+    for current, following in zip(records, records[1:], strict=False):  # each record with the next one
         depth = len(current["headings"])
         if following["headings"][:depth] != current["headings"]:
             continue
@@ -75,13 +87,16 @@ class PDFParser:
         do_ocr: bool = False,
         embed_model: str = EMBED_MODEL,
         max_tokens: int = MAX_TOKENS,
+        device: str | None = None,
     ):
+        """device: auto | cpu | cuda | mps; None = MEDRAG_DEVICE from the environment (default auto)."""
         self.output_dir = Path(output_dir)
+        self.device = resolve_device(device or load_settings().device)
 
         pipeline_options = ThreadedPdfPipelineOptions(
             accelerator_options=AcceleratorOptions(
                 num_threads=4,
-                device=AcceleratorDevice.CUDA,
+                device=DOCLING_DEVICES[self.device],
             ),
             do_ocr=do_ocr,
             heading_hierarchy_options=HeadingHierarchyOptions(
@@ -200,7 +215,7 @@ class PDFParser:
                 done_event = threading.Event()
                 holder: dict = {}
 
-                def _run_convert(pdf_path=pdf_path):
+                def _run_convert(pdf_path=pdf_path, holder=holder, done_event=done_event):
                     try:
                         holder["parsed"] = self.parse(pdf_path, save=save)
                     except Exception as exc:
@@ -229,9 +244,11 @@ class PDFParser:
 
 
 if __name__ == "__main__":
-    # usage: python backend/src/medrag/ingestion/pdf_parser.py data/pdfs/pato-1.pdf [more.pdf ...]
-    files = sys.argv[1:] or ["data/pdfs/pato-1.pdf"]
-    parser = PDFParser(output_dir="data/parsed", do_ocr=False)
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows: redirected output is cp1252, can't print Cyrillic
+    settings = load_settings()
+    files = sys.argv[1:] or [str(settings.pdf_dir / "pato-1.pdf")]
+    parser = PDFParser(output_dir=str(settings.parsed_dir), do_ocr=False)
+    print(f"Parsing on {parser.device}")
 
     t0 = time.perf_counter()
     parsed_docs = parser.parse_many(files, save=True)
